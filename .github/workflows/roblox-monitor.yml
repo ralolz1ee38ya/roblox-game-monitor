@@ -35,7 +35,7 @@ jobs:
       - name: Check Roblox games and update Discord
         id: monitor
         env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_CHANNEL_ID: "1588608984884187299"
           ROBLOX_PLACE_IDS: "91874108909712,82339662511706"
           MESSAGE_ID_FILE: .monitor-state/message-id

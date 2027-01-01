@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Poll Roblox game statistics and edit one Discord webhook message in place."""
+"""Poll Roblox game statistics and edit one Discord bot message in place."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 TIMEOUT_SECONDS = 20
@@ -102,11 +101,14 @@ def build_embed(games: list[dict], channel_id: str) -> dict:
     }
 
 
-def discord_request(url: str, payload: dict, method: str) -> dict:
+def discord_request(url: str, payload: dict, method: str, bot_token: str) -> dict:
     request = Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Authorization": f"Bot {bot_token}",
+            "Content-Type": "application/json",
+        },
         method=method,
     )
     with urlopen(request, timeout=TIMEOUT_SECONDS) as response:
@@ -114,36 +116,27 @@ def discord_request(url: str, payload: dict, method: str) -> dict:
     return json.loads(body) if body else {}
 
 
-def post_message(webhook_url: str, payload: dict) -> str:
-    parts = urlsplit(webhook_url)
-    query = dict(parse_qsl(parts.query, keep_blank_values=True))
-    query["wait"] = "true"
-    url = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), ""))
-    message = discord_request(url, payload, "POST")
+def post_message(bot_token: str, channel_id: str, payload: dict) -> str:
+    url = f"https://discord.com/api/v10/channels/{channel_id}/messages"
+    message = discord_request(url, payload, "POST", bot_token)
     message_id = message.get("id")
     if not message_id:
         raise RuntimeError("Discord created the message but did not return its ID")
     return str(message_id)
 
 
-def update_message(webhook_url: str, message_id: str, payload: dict) -> None:
-    parts = urlsplit(webhook_url)
-    query = dict(parse_qsl(parts.query, keep_blank_values=True))
-    query.pop("wait", None)
-    query.pop("with_response", None)
-    url = urlunsplit(
-        (
-            parts.scheme,
-            parts.netloc,
-            f"{parts.path.rstrip('/')}/messages/{message_id}",
-            urlencode(query),
-            "",
-        )
+def update_message(
+    bot_token: str, channel_id: str, message_id: str, payload: dict
+) -> None:
+    url = (
+        f"https://discord.com/api/v10/channels/{channel_id}/messages/{message_id}"
     )
-    discord_request(url, payload, "PATCH")
+    discord_request(url, payload, "PATCH", bot_token)
 
 
-def publish(webhook_url: str, message_id_file: Path, payload: dict) -> str:
+def publish(
+    bot_token: str, channel_id: str, message_id_file: Path, payload: dict
+) -> str:
     message_id = (
         message_id_file.read_text(encoding="utf-8").strip()
         if message_id_file.exists()
@@ -151,7 +144,7 @@ def publish(webhook_url: str, message_id_file: Path, payload: dict) -> str:
     )
     if message_id:
         try:
-            update_message(webhook_url, message_id, payload)
+            update_message(bot_token, channel_id, message_id, payload)
             return message_id
         except HTTPError as error:
             if error.code not in (403, 404):
@@ -161,18 +154,18 @@ def publish(webhook_url: str, message_id_file: Path, payload: dict) -> str:
             else:
                 print("Saved Discord message no longer exists; creating a replacement.")
 
-    message_id = post_message(webhook_url, payload)
+    message_id = post_message(bot_token, channel_id, payload)
     message_id_file.parent.mkdir(parents=True, exist_ok=True)
     message_id_file.write_text(message_id, encoding="utf-8")
     return message_id
 
 
 def main() -> int:
-    webhook_url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
-    if not webhook_url:
+    bot_token = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
+    if not bot_token:
         print(
-            "Missing DISCORD_WEBHOOK_URL. Add the complete Discord webhook URL "
-            "as a GitHub Actions secret.",
+            "Missing DISCORD_BOT_TOKEN. Add the Discord bot token as a "
+            "GitHub Actions secret.",
             file=sys.stderr,
         )
         return 2
@@ -192,12 +185,20 @@ def main() -> int:
         return 2
 
     channel_id = os.environ.get("DISCORD_CHANNEL_ID", "").strip() or "not configured"
+    if not channel_id.isdigit():
+        print("DISCORD_CHANNEL_ID must be a numeric channel ID.", file=sys.stderr)
+        return 2
     message_id_file = Path(os.environ.get("MESSAGE_ID_FILE", ".monitor-state/message-id"))
     games = read_games(place_ids)
     try:
-        message_id = publish(webhook_url, message_id_file, build_embed(games, channel_id))
+        message_id = publish(
+            bot_token,
+            channel_id,
+            message_id_file,
+            build_embed(games, channel_id),
+        )
     except (HTTPError, OSError, TimeoutError, RuntimeError, ValueError) as error:
-        print(f"Could not update the Discord webhook message: {error}", file=sys.stderr)
+        print(f"Could not update the Discord bot message: {error}", file=sys.stderr)
         return 1
 
     failures = sum(game["status"] != "Available" for game in games)

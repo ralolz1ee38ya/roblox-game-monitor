@@ -2,12 +2,26 @@ import unittest
 from urllib.error import HTTPError
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import monitor
 
 
 class MonitorTests(unittest.TestCase):
+    def test_discord_request_authenticates_with_bot_token(self):
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = b"{}"
+        with patch.object(monitor, "urlopen", return_value=response) as urlopen:
+            monitor.discord_request(
+                "https://discord.com/api/v10/channels/123/messages",
+                {"embeds": []},
+                "POST",
+                "bot-token",
+            )
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.get_header("Authorization"), "Bot bot-token")
+
     def test_build_embed_includes_place_links_and_stats(self):
         embed = monitor.build_embed(
             [
@@ -36,23 +50,26 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(payload["footer"]["text"], "Discord channel ID: 1588608984884187299")
         self.assertEqual(embed["allowed_mentions"], {"parse": []})
 
-    def test_post_message_adds_wait_parameter_and_returns_id(self):
+    def test_post_message_uses_bot_api_and_returns_id(self):
         seen = {}
 
-        def fake_request(url, payload, method):
-            seen.update(url=url, payload=payload, method=method)
+        def fake_request(url, payload, method, bot_token):
+            seen.update(url=url, payload=payload, method=method, bot_token=bot_token)
             return {"id": "message-123"}
 
         original = monitor.discord_request
         monitor.discord_request = fake_request
         try:
-            message_id = monitor.post_message("https://discord.com/api/webhooks/1/token", {"embeds": []})
+            message_id = monitor.post_message("bot-token", "123", {"embeds": []})
         finally:
             monitor.discord_request = original
 
         self.assertEqual(message_id, "message-123")
-        self.assertIn("wait=true", seen["url"])
+        self.assertEqual(
+            seen["url"], "https://discord.com/api/v10/channels/123/messages"
+        )
         self.assertEqual(seen["method"], "POST")
+        self.assertEqual(seen["bot_token"], "bot-token")
 
     def test_publish_edits_saved_message_without_creating_another(self):
         with TemporaryDirectory() as temporary_directory:
@@ -63,7 +80,8 @@ class MonitorTests(unittest.TestCase):
                 monitor, "post_message"
             ) as post:
                 message_id = monitor.publish(
-                    "https://discord.com/api/webhooks/1/token",
+                    "bot-token",
+                    "123",
                     message_id_file,
                     {"embeds": []},
                 )
@@ -75,21 +93,23 @@ class MonitorTests(unittest.TestCase):
     def test_update_message_builds_a_clean_edit_url(self):
         seen = {}
 
-        def fake_request(url, payload, method):
-            seen.update(url=url, payload=payload, method=method)
+        def fake_request(url, payload, method, bot_token):
+            seen.update(url=url, payload=payload, method=method, bot_token=bot_token)
 
         with patch.object(monitor, "discord_request", side_effect=fake_request):
             monitor.update_message(
-                "https://discord.com/api/webhooks/1/token?wait=true",
+                "bot-token",
+                "123",
                 "message-123",
                 {"embeds": []},
             )
 
         self.assertEqual(
             seen["url"],
-            "https://discord.com/api/webhooks/1/token/messages/message-123",
+            "https://discord.com/api/v10/channels/123/messages/message-123",
         )
         self.assertEqual(seen["method"], "PATCH")
+        self.assertEqual(seen["bot_token"], "bot-token")
 
     def test_publish_replaces_message_when_saved_message_is_forbidden(self):
         with TemporaryDirectory() as temporary_directory:
@@ -109,7 +129,8 @@ class MonitorTests(unittest.TestCase):
                 monitor, "post_message", return_value="replacement-message"
             ) as post:
                 message_id = monitor.publish(
-                    "https://discord.com/api/webhooks/1/token",
+                    "bot-token",
+                    "123",
                     message_id_file,
                     {"embeds": []},
                 )
