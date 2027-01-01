@@ -1,4 +1,5 @@
 import unittest
+from urllib.error import HTTPError
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -70,6 +71,53 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(message_id, "existing-message")
         update.assert_called_once()
         post.assert_not_called()
+
+    def test_update_message_builds_a_clean_edit_url(self):
+        seen = {}
+
+        def fake_request(url, payload, method):
+            seen.update(url=url, payload=payload, method=method)
+
+        with patch.object(monitor, "discord_request", side_effect=fake_request):
+            monitor.update_message(
+                "https://discord.com/api/webhooks/1/token?wait=true",
+                "message-123",
+                {"embeds": []},
+            )
+
+        self.assertEqual(
+            seen["url"],
+            "https://discord.com/api/webhooks/1/token/messages/message-123",
+        )
+        self.assertEqual(seen["method"], "PATCH")
+
+    def test_publish_replaces_message_when_saved_message_is_forbidden(self):
+        with TemporaryDirectory() as temporary_directory:
+            message_id_file = Path(temporary_directory) / "message-id"
+            message_id_file.write_text("stale-message", encoding="utf-8")
+
+            forbidden = HTTPError(
+                "https://discord.com/api/webhooks/1/token/messages/stale-message",
+                403,
+                "Forbidden",
+                {},
+                None,
+            )
+            with patch.object(
+                monitor, "update_message", side_effect=forbidden
+            ), patch.object(
+                monitor, "post_message", return_value="replacement-message"
+            ) as post:
+                message_id = monitor.publish(
+                    "https://discord.com/api/webhooks/1/token",
+                    message_id_file,
+                    {"embeds": []},
+                )
+            saved_message_id = message_id_file.read_text(encoding="utf-8")
+
+        self.assertEqual(message_id, "replacement-message")
+        post.assert_called_once()
+        self.assertEqual(saved_message_id, "replacement-message")
 
 
 if __name__ == "__main__":

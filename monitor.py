@@ -127,7 +127,19 @@ def post_message(webhook_url: str, payload: dict) -> str:
 
 
 def update_message(webhook_url: str, message_id: str, payload: dict) -> None:
-    url = f"{webhook_url.rstrip('/')}/messages/{message_id}"
+    parts = urlsplit(webhook_url)
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    query.pop("wait", None)
+    query.pop("with_response", None)
+    url = urlunsplit(
+        (
+            parts.scheme,
+            parts.netloc,
+            f"{parts.path.rstrip('/')}/messages/{message_id}",
+            urlencode(query),
+            "",
+        )
+    )
     discord_request(url, payload, "PATCH")
 
 
@@ -142,9 +154,12 @@ def publish(webhook_url: str, message_id_file: Path, payload: dict) -> str:
             update_message(webhook_url, message_id, payload)
             return message_id
         except HTTPError as error:
-            if error.code != 404:
+            if error.code not in (403, 404):
                 raise
-            print("Saved Discord message no longer exists; creating a replacement.")
+            if error.code == 403:
+                print("Saved Discord message could not be edited; creating a replacement.")
+            else:
+                print("Saved Discord message no longer exists; creating a replacement.")
 
     message_id = post_message(webhook_url, payload)
     message_id_file.parent.mkdir(parents=True, exist_ok=True)
