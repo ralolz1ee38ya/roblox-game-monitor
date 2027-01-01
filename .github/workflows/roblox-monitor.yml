@@ -1,0 +1,49 @@
+name: Roblox game monitor
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: roblox-game-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restore Discord message state
+        uses: actions/cache/restore@v4
+        with:
+          path: .monitor-state
+          key: roblox-monitor-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: roblox-monitor-state-
+
+      - name: Check Roblox games and update Discord
+        id: monitor
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_CHANNEL_ID: "1588608984884187299"
+          ROBLOX_PLACE_IDS: "91874108909712,82339662511706"
+          MESSAGE_ID_FILE: .monitor-state/message-id
+        run: python monitor.py
+
+      - name: Save Discord message state
+        if: ${{ always() && hashFiles('.monitor-state/message-id') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .monitor-state
+          key: roblox-monitor-state-${{ github.run_id }}-${{ github.run_attempt }}
