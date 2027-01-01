@@ -112,8 +112,26 @@ def discord_request(url: str, payload: dict, method: str, bot_token: str) -> dic
         },
         method=method,
     )
-    with urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-        body = response.read()
+    try:
+        with urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+            body = response.read()
+    except HTTPError as error:
+        detail = error.read().decode("utf-8", errors="replace").strip()
+        if detail:
+            try:
+                discord_error = json.loads(detail)
+                if isinstance(discord_error, dict) and discord_error.get("message"):
+                    detail = str(discord_error["message"])
+            except json.JSONDecodeError:
+                pass
+            raise HTTPError(
+                error.url,
+                error.code,
+                f"{error.reason}: {detail}",
+                error.headers,
+                None,
+            ) from error
+        raise
     return json.loads(body) if body else {}
 
 
@@ -200,6 +218,13 @@ def main() -> int:
         )
     except (HTTPError, OSError, TimeoutError, RuntimeError, ValueError) as error:
         print(f"Could not update the Discord bot message: {error}", file=sys.stderr)
+        if isinstance(error, HTTPError) and error.code == 403:
+            print(
+                "Discord denied bot access. Verify the bot is in the server and "
+                "has View Channel, Send Messages, and Embed Links permissions "
+                "in the configured channel.",
+                file=sys.stderr,
+            )
         return 1
 
     failures = sum(game["status"] != "Available" for game in games)

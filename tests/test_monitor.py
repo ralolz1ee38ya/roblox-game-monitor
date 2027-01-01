@@ -40,6 +40,29 @@ class MonitorTests(unittest.TestCase):
         request = urlopen.call_args.args[0]
         self.assertEqual(request.get_header("Authorization"), "Bot bot-token")
 
+    def test_discord_request_includes_discord_error_message(self):
+        response = HTTPError(
+            "https://discord.com/api/v10/channels/123/messages",
+            403,
+            "Forbidden",
+            {},
+            MagicMock(),
+        )
+        response.read = MagicMock(
+            return_value=b'{"message":"Missing Access","code":50001}'
+        )
+        with patch.object(monitor, "urlopen", side_effect=response):
+            with self.assertRaises(HTTPError) as raised:
+                monitor.discord_request(
+                    "https://discord.com/api/v10/channels/123/messages",
+                    {"embeds": []},
+                    "POST",
+                    "bot-token",
+                )
+
+        self.assertEqual(raised.exception.code, 403)
+        self.assertIn("Missing Access", str(raised.exception))
+
     def test_build_embed_includes_place_links_and_stats(self):
         embed = monitor.build_embed(
             [
