@@ -8,6 +8,24 @@ import monitor
 
 
 class MonitorTests(unittest.TestCase):
+    def test_fetch_game_uses_encoded_universe_id(self):
+        with patch.object(
+            monitor,
+            "fetch_json",
+            side_effect=[
+                {"universeId": 12345},
+                {"data": [{"name": "Test Game", "playing": 2}]},
+            ],
+        ) as fetch_json:
+            game = monitor.fetch_game("67890")
+
+        self.assertEqual(fetch_json.call_args_list[0].args[0], "https://apis.roblox.com/universes/v1/places/67890/universe")
+        self.assertEqual(
+            fetch_json.call_args_list[1].args[0],
+            "https://games.roblox.com/v1/games?universeIds=12345",
+        )
+        self.assertEqual(game["name"], "Test Game")
+
     def test_discord_request_authenticates_with_bot_token(self):
         response = MagicMock()
         response.__enter__.return_value.read.return_value = b"{}"
